@@ -51,7 +51,8 @@ sudo mkdir -p /srv/occ && sudo chown "$USER" /srv/occ
 ```
 
 Firewall: only 80/443 (and SSH) need to be open. Postgres and Studio bind to
-`127.0.0.1` only.
+`127.0.0.1` only. With Cloudflare Tunnel (below), you don't need to open 80/443
+at all: the tunnel connects outbound.
 
 ```bash
 sudo ufw allow OpenSSH && sudo ufw allow 80,443/tcp && sudo ufw enable
@@ -76,6 +77,49 @@ Then edit `deploy/.env`:
 
 For a public domain, point its DNS A record at the server before first
 start; Caddy fetches the Let's Encrypt cert automatically.
+
+### Behind Cloudflare Tunnel (cloudflared)
+
+Cloudflare handles HTTPS at the edge and `cloudflared` forwards the domain to
+a local port. No open inbound ports or port forwarding are needed. Generate the config in tunnel mode:
+
+```bash
+./scripts/generate-secrets.sh --tunnel 8080 https://occ.example.org
+```
+
+That sets:
+
+| Setting | Value | Why |
+|---|---|---|
+| `PUBLIC_URL` | `https://occ.example.org` | the address users type; auth links and redirects use it |
+| `SITE_ADDRESS` | `:80` | Caddy serves plain HTTP; a domain here would make it fetch a cert and redirect to HTTPS, which loops through the tunnel |
+| `HTTP_PORT` | `8080` | the port cloudflared points at |
+| `HTTP_BIND` | `127.0.0.1` | only cloudflared on this machine can reach it, not the LAN |
+
+Point the tunnel's public hostname at `http://localhost:8080` (Zero Trust
+dashboard → Networks → Tunnels → Public Hostname, or in `config.yml`):
+
+```yaml
+ingress:
+  - hostname: occ.example.org
+    service: http://localhost:8080
+  - service: http_status:404
+```
+
+If cloudflared runs **in Docker** rather than on the host, `localhost` is its
+own container. Use `http://host.docker.internal:8080` (add
+`extra_hosts: ["host.docker.internal:host-gateway"]` to its container), or set
+`HTTP_BIND=0.0.0.0` and firewall port 8080.
+
+In the Cloudflare dashboard, set SSL/TLS mode to **Full** or **Flexible**;
+either works, since the tunnel itself is encrypted. Leave "Always Use HTTPS" on.
+
+Caddy trusts `CF-Connecting-IP` / `X-Forwarded-For` from local proxies, so
+the auth service rate-limits by real visitor IP, not by the tunnel.
+
+Already generated `.env` for direct HTTPS? Edit those four values instead of
+regenerating, because regenerating would change the secrets. Then run
+`docker compose up -d`.
 
 ## 3. Start
 
