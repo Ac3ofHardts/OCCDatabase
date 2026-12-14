@@ -64,7 +64,7 @@ sudo ufw allow OpenSSH && sudo ufw allow 80,443/tcp && sudo ufw enable
 ## 2. Configure
 
 ```bash
-git clone <this repo> && cd OCCDatabase/deploy
+git clone https://github.com/Ac3ofHardts/OCCDatabase.git && cd OCCDatabase/deploy
 ./scripts/generate-secrets.sh https://occ.example.org   # or http://<LAN-IP> for LAN-only
 ```
 
@@ -72,8 +72,9 @@ Then edit `deploy/.env`:
 
 - `DATA_DIR=/srv/occ`
 - `SMTP_*`: the "Forgot password" email needs a working SMTP relay.
-- `POSTGRES_IMAGE_TAG`: must match the **major** version of the cloud
-  project you're migrating from (Dashboard → Project Settings → Infrastructure).
+- `POSTGRES_IMAGE_TAG`: leave the default (17.x) for a fresh install. Only
+  when migrating from a Supabase cloud project does it need to match that
+  project's **major** version (Dashboard → Project Settings → Infrastructure).
 
 For a public domain, point its DNS A record at the server before first
 start; Caddy fetches the Let's Encrypt cert automatically.
@@ -205,8 +206,9 @@ restic to another host or cloud bucket), so a backup survives the disk failing.
 - `deploy/.env` holds the JWT secret and service-role key. Anyone with the
   service-role key bypasses RLS. It's `chmod 600` and git-ignored; keep it
   that way.
-- `ANON_KEY` is public by design and baked into the frontend build. RLS
-  policies migrated from the cloud project are what protect the data, as before.
+- `ANON_KEY` is public by design and baked into the frontend build. The
+  row-level security policies and grants in `sql/schema.sql` (or, when
+  migrating, the ones copied from the cloud project) are what protect the data.
 - Sign-up is disabled (`DISABLE_SIGNUP=true`); accounts are created by admins.
 - Without a domain (`http://<LAN-IP>`), logins travel in clear text on the
   LAN. Use a domain with HTTPS, or put the box behind a VPN/Tailscale.
