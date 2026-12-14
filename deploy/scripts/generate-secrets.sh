@@ -3,11 +3,21 @@
 # the new JWT secret. Usage:
 #   ./scripts/generate-secrets.sh https://occ.example.org      # public domain, auto-HTTPS
 #   ./scripts/generate-secrets.sh http://192.168.1.50          # LAN only, plain HTTP
+#   ./scripts/generate-secrets.sh --tunnel 8080 https://occ.example.org
+#       # behind Cloudflare Tunnel: Caddy serves plain HTTP on 127.0.0.1:8080,
+#       # cloudflared forwards the domain to it and Cloudflare handles HTTPS
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-PUBLIC_URL="${1:?usage: $0 <public-url, e.g. https://occ.example.org>}"
+TUNNEL_PORT=""
+if [[ "${1:-}" == "--tunnel" ]]; then
+  TUNNEL_PORT="${2:?usage: $0 --tunnel <local-port> <public-url>}"
+  [[ "$TUNNEL_PORT" =~ ^[0-9]+$ ]] || { echo "--tunnel needs a port number" >&2; exit 1; }
+  shift 2
+fi
+
+PUBLIC_URL="${1:?usage: $0 [--tunnel <local-port>] <public-url, e.g. https://occ.example.org>}"
 PUBLIC_URL="${PUBLIC_URL%/}"
 
 if [[ -f .env ]]; then
@@ -24,6 +34,14 @@ case "$PUBLIC_URL" in
   http://*)  SITE_ADDRESS=":80" ;;
   *) echo "PUBLIC_URL must start with http:// or https://" >&2; exit 1 ;;
 esac
+
+# Behind a tunnel, HTTPS ends at Cloudflare: Caddy must serve plain HTTP (a
+# domain address would make it fetch a cert and redirect to HTTPS, which loops
+# through the tunnel), and only on localhost.
+HTTP_BIND="0.0.0.0"; HTTP_PORT="80"
+if [[ -n "$TUNNEL_PORT" ]]; then
+  SITE_ADDRESS=":80"; HTTP_BIND="127.0.0.1"; HTTP_PORT="$TUNNEL_PORT"
+fi
 
 rand() { openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c "$1"; }
 b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
@@ -43,6 +61,8 @@ JWT_SECRET=$(rand 48)
 sed \
   -e "s|^PUBLIC_URL=.*|PUBLIC_URL=${PUBLIC_URL}|" \
   -e "s|^SITE_ADDRESS=.*|SITE_ADDRESS=${SITE_ADDRESS}|" \
+  -e "s|^HTTP_BIND=.*|HTTP_BIND=${HTTP_BIND}|" \
+  -e "s|^HTTP_PORT=.*|HTTP_PORT=${HTTP_PORT}|" \
   -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(rand 40)|" \
   -e "s|^JWT_SECRET=.*|JWT_SECRET=${JWT_SECRET}|" \
   -e "s|^ANON_KEY=.*|ANON_KEY=$(sign_jwt anon "$JWT_SECRET")|" \

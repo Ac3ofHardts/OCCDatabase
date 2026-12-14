@@ -2,17 +2,35 @@
 #
 # SITE_ADDRESS (set in .env):
 #   occ.example.org    → public domain; Caddy gets and renews a Let's Encrypt cert
-#   :80                → plain HTTP on every interface (LAN-only / behind another proxy)
+#   :80                → plain HTTP (LAN-only, or behind Cloudflare Tunnel / another
+#                        proxy that terminates HTTPS)
+
+{
+	servers {
+		# Requests from a local proxy (cloudflared on the host reaches Caddy via
+		# the Docker bridge, a private address) keep their real client IP and
+		# scheme, so auth rate limits apply per visitor, not to the tunnel.
+		trusted_proxies static private_ranges
+		client_ip_headers Cf-Connecting-Ip X-Forwarded-For
+	}
+}
 
 (supabase_api) {
+	# X-Forwarded-For = the real visitor IP Caddy resolved (see trusted_proxies),
+	# which GoTrue uses for per-client rate limiting.
 	handle_path /auth/v1/* {
-		reverse_proxy auth:9999
+		reverse_proxy auth:9999 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 	handle_path /rest/v1/* {
-		reverse_proxy rest:3000
+		reverse_proxy rest:3000 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 	handle_path /storage/v1/* {
 		reverse_proxy storage:5000 {
+			header_up X-Forwarded-For {client_ip}
 			header_up X-Forwarded-Prefix /storage/v1
 		}
 	}
