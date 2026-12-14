@@ -1,0 +1,46 @@
+# Single entry point: serves the React app and the Supabase APIs on one origin.
+#
+# SITE_ADDRESS (set in .env):
+#   occ.example.org    → public domain; Caddy gets and renews a Let's Encrypt cert
+#   :80                → plain HTTP on every interface (LAN-only / behind another proxy)
+
+(supabase_api) {
+	handle_path /auth/v1/* {
+		reverse_proxy auth:9999
+	}
+	handle_path /rest/v1/* {
+		reverse_proxy rest:3000
+	}
+	handle_path /storage/v1/* {
+		reverse_proxy storage:5000 {
+			header_up X-Forwarded-Prefix /storage/v1
+		}
+	}
+}
+
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options DENY
+		-Server
+	}
+
+	import supabase_api
+
+	handle {
+		reverse_proxy app:8080
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
+
+# Internal-only listener for Studio (not published by docker-compose).
+:8000 {
+	import supabase_api
+}

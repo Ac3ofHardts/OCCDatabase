@@ -1,5 +1,5 @@
 //Code that will tell the browser to store the app's files so it can work offline
-const CACHE_NAME = 'occ-cache-v2';
+const CACHE_NAME = 'occ-cache-v3';
 const urlsToCache = ['/', '/index.html'];
 
 self.addEventListener('install', (event) => {
@@ -26,8 +26,15 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
-  // Never cache API / auth requests — always go to network
-  if (url.hostname.includes('supabase')) {
+  // Never cache API / auth / storage requests; always go to the network.
+  // Covers hosted Supabase (*.supabase.co), the self-hosted same-origin API
+  // paths, any other cross-origin request, and non-GET requests (Cache API
+  // can only store GETs).
+  if (
+    event.request.method !== 'GET' ||
+    url.origin !== self.location.origin ||
+    /^\/(auth|rest|storage|functions|realtime)\/v1\//.test(url.pathname)
+  ) {
     return; // let the browser handle it normally
   }
 

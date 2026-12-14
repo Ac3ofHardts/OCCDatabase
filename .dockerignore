@@ -1,0 +1,12 @@
+# Keep secrets and bulky local state out of the Docker build context.
+.env
+.env.*
+deploy/.env
+deploy/volumes
+node_modules
+build
+.git
+test-results
+playwright-report
+old-documentation
+sprint-doc-site
