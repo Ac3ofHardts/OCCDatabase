@@ -8,11 +8,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-as_admin() { docker compose exec -T db psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -q "$@"; }
-as_owner() { docker compose exec -T db psql -U postgres       -d postgres -v ON_ERROR_STOP=1 -q "$@"; }
+as_admin() { docker compose exec -T db psql -h localhost -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -q "$@"; }
+as_owner() { docker compose exec -T db psql -h localhost -U postgres       -d postgres -v ON_ERROR_STOP=1 -q "$@"; }
 
 echo "==> Checking services"
-docker compose exec -T storage wget -qO /dev/null http://localhost:5000/status \
+# Same URLs the compose healthchecks use. Storage doesn't answer on
+# "localhost" inside its own container; auth does.
+docker compose exec -T storage wget -qO /dev/null http://storage:5000/status \
   || { echo "storage isn't ready yet; check 'docker compose ps'" >&2; exit 1; }
 docker compose exec -T auth wget -qO /dev/null http://localhost:9999/health \
   || { echo "auth isn't ready yet; check 'docker compose ps'" >&2; exit 1; }

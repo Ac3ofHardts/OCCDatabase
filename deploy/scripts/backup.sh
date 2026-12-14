@@ -7,7 +7,7 @@
 #   30 2 * * * /path/to/OCCDatabase/deploy/scripts/backup.sh >> /var/log/occ-backup.log 2>&1
 #
 # Restore a DB dump into a fresh stack:
-#   docker compose exec -T db pg_restore -U supabase_admin -d postgres --clean --if-exists \
+#   docker compose exec -T db pg_restore -h localhost -U supabase_admin -d postgres --clean --if-exists \
 #     < "$BACKUP_DIR/db-YYYYmmdd-HHMMSS.dump"
 #
 # Copy backups off this machine too (rsync/rclone to another host or cloud
@@ -26,7 +26,7 @@ mkdir -p "$BACKUP_DIR"
 echo "[$(date -Is)] backup start"
 
 # Custom-format dump: compressed, and lets you restore single tables
-docker compose exec -T db pg_dump -U supabase_admin -d postgres -Fc \
+docker compose exec -T db pg_dump -h localhost -U supabase_admin -d postgres -Fc \
   > "$BACKUP_DIR/db-$TS.dump.partial"
 mv "$BACKUP_DIR/db-$TS.dump.partial" "$BACKUP_DIR/db-$TS.dump"
 

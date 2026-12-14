@@ -195,7 +195,7 @@ Use the **Session pooler** connection string from the cloud dashboard's
 - Open `/mobile` in a private window and submit a form; it should show up
   under Form Submissions for an admin.
 - Forgot password: the email arrives and the link lands on `/reset-password`.
-- `docker compose exec db psql -U supabase_admin -d postgres -c "select jobname from cron.job"`
+- `docker compose exec db psql -h localhost -U supabase_admin -d postgres -c "select jobname from cron.job"`
   lists `auto-logout`.
 
 ## 5. Backups
@@ -215,7 +215,7 @@ restic to another host or cloud bucket), so a backup survives the disk failing.
 |---|---|
 | Deploy new frontend code | `git pull && docker compose up -d --build app` |
 | Logs | `docker compose logs -f auth` (or rest/storage/db/caddy) |
-| psql | `docker compose exec db psql -U supabase_admin -d postgres` |
+| psql | `docker compose exec db psql -h localhost -U supabase_admin -d postgres` |
 | Admin UI (Studio) | `docker compose --profile admin up -d`, then `ssh -L 3001:localhost:3001 server` → http://localhost:3001; `docker compose stop studio meta` when done |
 | Create a login | `./scripts/create-user.sh` (add `--admin` for an admin). Re-run on an existing email to promote it. |
 | Upgrade images | bump tags in `docker-compose.yml` (follow upstream `supabase/docker`), `docker compose pull && docker compose up -d`. Back up first. |
