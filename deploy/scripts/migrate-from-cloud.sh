@@ -18,7 +18,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-: "${CLOUD_DB_URL:?set CLOUD_DB_URL to the cloud project's session-pooler connection string}"
+: "${CLOUD_DB_URL:?set CLOUD_DB_URL to the session-pooler connection string of the cloud project}"
 
 set -a; source .env; set +a
 DUMP_DIR="${DATA_DIR:-./volumes}/dumps/cloud-$(date +%Y%m%d-%H%M%S)"
@@ -36,7 +36,7 @@ ls -lh "$DUMP_DIR"
 echo "==> Restoring into local db (single transaction)"
 # The dumps directory is mounted at /dumps inside the db container.
 IN_CONTAINER_DIR="/dumps/$(basename "$DUMP_DIR")"
-docker compose exec -T db psql -U supabase_admin -d postgres \
+docker compose exec -T db psql -h localhost -U supabase_admin -d postgres \
   --single-transaction --variable ON_ERROR_STOP=1 \
   --file "$IN_CONTAINER_DIR/roles.sql" \
   --file "$IN_CONTAINER_DIR/schema.sql" \
@@ -44,11 +44,11 @@ docker compose exec -T db psql -U supabase_admin -d postgres \
   --file "$IN_CONTAINER_DIR/data.sql"
 
 echo "==> Installing auto-logout cron job (replaces the edge function)"
-docker compose exec -T db psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 \
+docker compose exec -T db psql -h localhost -U supabase_admin -d postgres -v ON_ERROR_STOP=1 \
   < sql/auto-logout-cron.sql
 
 echo "==> Reloading PostgREST schema cache"
-docker compose exec -T db psql -U supabase_admin -d postgres -c "NOTIFY pgrst, 'reload schema';"
+docker compose exec -T db psql -h localhost -U supabase_admin -d postgres -c "NOTIFY pgrst, 'reload schema';"
 
 cat <<EOF
 

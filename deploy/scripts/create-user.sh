@@ -49,7 +49,7 @@ else
 fi
 
 echo "==> Adding team member record (admin: $ADMIN)"
-docker compose exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -qtA \
+docker compose exec -T db psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -qtA \
   -v fn="$FIRST" -v ln="$LAST" -v email="$EMAIL" -v adm="$ADMIN" <<'SQL'
 insert into public.team_members (first_name, last_name, email, admin_flag, active)
 values (:'fn', :'ln', :'email', :adm, true)

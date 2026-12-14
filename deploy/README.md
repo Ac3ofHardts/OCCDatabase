@@ -64,7 +64,7 @@ sudo ufw allow OpenSSH && sudo ufw allow 80,443/tcp && sudo ufw enable
 ## 2. Configure
 
 ```bash
-git clone <this repo> && cd OCCDatabase/deploy
+git clone https://github.com/Ac3ofHardts/OCCDatabase.git && cd OCCDatabase/deploy
 ./scripts/generate-secrets.sh https://occ.example.org   # or http://<LAN-IP> for LAN-only
 ```
 
@@ -72,8 +72,9 @@ Then edit `deploy/.env`:
 
 - `DATA_DIR=/srv/occ`
 - `SMTP_*`: the "Forgot password" email needs a working SMTP relay.
-- `POSTGRES_IMAGE_TAG`: must match the **major** version of the cloud
-  project you're migrating from (Dashboard → Project Settings → Infrastructure).
+- `POSTGRES_IMAGE_TAG`: leave the default (17.x) for a fresh install. Only
+  when migrating from a Supabase cloud project does it need to match that
+  project's **major** version (Dashboard → Project Settings → Infrastructure).
 
 For a public domain, point its DNS A record at the server before first
 start; Caddy fetches the Let's Encrypt cert automatically.
@@ -96,17 +97,36 @@ That sets:
 | `HTTP_PORT` | `8080` | the port cloudflared points at |
 | `HTTP_BIND` | `127.0.0.1` | only cloudflared on this machine can reach it, not the LAN |
 
-Point the tunnel's public hostname at `http://localhost:8080` (Zero Trust
-dashboard → Networks → Tunnels → Public Hostname, or in `config.yml`):
+Point the tunnel's public hostname at **`http://127.0.0.1:8080`**: type
+**HTTP**, not HTTPS. In the Zero Trust dashboard that's Networks → Tunnels →
+your tunnel → Public Hostname; with a local `config.yml`:
 
 ```yaml
 ingress:
   - hostname: occ.example.org
-    service: http://localhost:8080
+    service: http://127.0.0.1:8080
   - service: http_status:404
 ```
 
-If cloudflared runs **in Docker** rather than on the host, `localhost` is its
+Use `127.0.0.1` rather than `localhost`. Caddy is bound to IPv4 only, and
+`localhost` can resolve to `::1` first.
+
+> **Cloudflare shows 502, and the cloudflared log says
+> `tls: first record does not look like a TLS handshake`**: the tunnel's
+> service is set to `https://…:8080`. Caddy speaks plain HTTP on that port;
+> HTTPS ends at Cloudflare. Change the service type to HTTP. No restart is
+> needed for dashboard-managed tunnels; otherwise run `sudo systemctl restart cloudflared`.
+>
+> To check the stack itself, bypassing the tunnel:
+> `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/` should print `200`,
+> and `curl -s http://127.0.0.1:8080/auth/v1/health` should return GoTrue's version JSON.
+
+Use one hostname only. If both `www.` and the bare domain should work, make
+`PUBLIC_URL` the one you want and add a Cloudflare **redirect rule** from the
+other. A second tunnel hostname would break login and password-reset links,
+which are built from `PUBLIC_URL`.
+
+If cloudflared runs **in Docker** rather than on the host, `127.0.0.1` is its
 own container. Use `http://host.docker.internal:8080` (add
 `extra_hosts: ["host.docker.internal:host-gateway"]` to its container), or set
 `HTTP_BIND=0.0.0.0` and firewall port 8080.
@@ -175,7 +195,7 @@ Use the **Session pooler** connection string from the cloud dashboard's
 - Open `/mobile` in a private window and submit a form; it should show up
   under Form Submissions for an admin.
 - Forgot password: the email arrives and the link lands on `/reset-password`.
-- `docker compose exec db psql -U supabase_admin -d postgres -c "select jobname from cron.job"`
+- `docker compose exec db psql -h localhost -U supabase_admin -d postgres -c "select jobname from cron.job"`
   lists `auto-logout`.
 
 ## 5. Backups
@@ -195,7 +215,7 @@ restic to another host or cloud bucket), so a backup survives the disk failing.
 |---|---|
 | Deploy new frontend code | `git pull && docker compose up -d --build app` |
 | Logs | `docker compose logs -f auth` (or rest/storage/db/caddy) |
-| psql | `docker compose exec db psql -U supabase_admin -d postgres` |
+| psql | `docker compose exec db psql -h localhost -U supabase_admin -d postgres` |
 | Admin UI (Studio) | `docker compose --profile admin up -d`, then `ssh -L 3001:localhost:3001 server` → http://localhost:3001; `docker compose stop studio meta` when done |
 | Create a login | `./scripts/create-user.sh` (add `--admin` for an admin). Re-run on an existing email to promote it. |
 | Upgrade images | bump tags in `docker-compose.yml` (follow upstream `supabase/docker`), `docker compose pull && docker compose up -d`. Back up first. |
@@ -205,8 +225,9 @@ restic to another host or cloud bucket), so a backup survives the disk failing.
 - `deploy/.env` holds the JWT secret and service-role key. Anyone with the
   service-role key bypasses RLS. It's `chmod 600` and git-ignored; keep it
   that way.
-- `ANON_KEY` is public by design and baked into the frontend build. RLS
-  policies migrated from the cloud project are what protect the data, as before.
+- `ANON_KEY` is public by design and baked into the frontend build. The
+  row-level security policies and grants in `sql/schema.sql` (or, when
+  migrating, the ones copied from the cloud project) are what protect the data.
 - Sign-up is disabled (`DISABLE_SIGNUP=true`); accounts are created by admins.
 - Without a domain (`http://<LAN-IP>`), logins travel in clear text on the
   LAN. Use a domain with HTTPS, or put the box behind a VPN/Tailscale.
