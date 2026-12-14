@@ -110,7 +110,9 @@ export const supabaseAPI = {
     return { data: dict, error };
   },
 
-  async submitForm(formTemplateId, formTemplateName, formContent, destinationTable, { select = "*" } = {}) {
+  // No .select() after the insert: kiosk (anon) users may submit forms but not
+  // read submissions back, and RETURNING would need read access.
+  async submitForm(formTemplateId, formTemplateName, formContent, destinationTable) {
     return supabase
       .from("form_submissions")
       .insert([{
@@ -118,9 +120,7 @@ export const supabaseAPI = {
         form_template_name: formTemplateName,
         form_content: formContent,
         destination_table: destinationTable || null
-      }])
-      .select(select)
-      .single();
+      }]);
   },
 
   async transferForm(formSubmissionId, { select = "*" } = {}) {

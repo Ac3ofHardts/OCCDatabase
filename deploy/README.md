@@ -87,39 +87,52 @@ docker compose ps        # all services should be healthy/running
 The first build of the frontend takes a few minutes and is the most
 memory-hungry step. Swap helps here.
 
-## 4. Migrate data from Supabase cloud (one time)
+## 4. Set up the database (one time)
 
-Do this on the fresh stack, before anyone uses it. On the server:
+### Starting fresh (no cloud project)
 
 ```bash
-# Database: schema, RLS policies, functions, auth users (password hashes included), all rows
-CLOUD_DB_URL='postgresql://postgres.<ref>:<db-password>@aws-0-<region>.pooler.supabase.com:5432/postgres' \
-  ./scripts/migrate-from-cloud.sh
+./scripts/bootstrap.sh
 ```
 
+This creates the app's tables, access rules, the two private photo buckets
+(`Church Images` and `Team Images`) and the auto-logout job, then prompts you
+for your admin login. The schema lives in `sql/schema.sql`. It was rebuilt
+from the frontend code, because the original existed only in the old cloud
+project.
+
+What `sql/schema.sql` enforces in the database, not just in the UI:
+
+| Who | Can |
+|---|---|
+| Kiosk (`/mobile`, not logged in) | read church names/locations and form templates, submit forms. No contact details, members or submissions. |
+| Logged-in team member | read everything; add individuals and notes; edit/delete their own notes; edit their own profile (but not `admin_flag`, `active` or email) |
+| Admin (`team_members.admin_flag`) | everything else: churches, shoebox counts, members, positions, templates, submissions |
+
+A login only works in the app if its email matches an active `team_members` row.
+
+### Or: migrating from an existing Supabase cloud project
+
+Use this *instead of* `bootstrap.sh`, on a fresh stack:
+
 ```bash
-# Storage files (needs the repo's node_modules: run `npm ci` in the repo root first)
+CLOUD_DB_URL='postgresql://postgres.<ref>:<db-password>@aws-0-<region>.pooler.supabase.com:5432/postgres' \
+  ./scripts/migrate-from-cloud.sh
 CLOUD_URL=https://<ref>.supabase.co CLOUD_SERVICE_KEY='<cloud service_role key>' \
-  node scripts/migrate-storage.mjs
+  node scripts/migrate-storage.mjs     # needs `npm ci` in the repo root first
 ```
 
 Use the **Session pooler** connection string from the cloud dashboard's
-*Connect* dialog. Users keep their passwords, but everyone has to log in
-again, because the JWT secret is new.
-
-If your cloud project used **Auth → URL Configuration** redirect URLs other
-than the app itself, add them to `ADDITIONAL_REDIRECT_URLS`. If it had
-custom **email templates**, recreate them with `GOTRUE_MAILER_TEMPLATES_*`
-(not migrated automatically).
+*Connect* dialog. Users keep their passwords but must log in again.
 
 ### Check it
 
-- Log in, open a church, edit and save something, upload an image.
+- Log in, add a church, set its shoebox count, upload a photo.
+- Open `/mobile` in a private window and submit a form; it should show up
+  under Form Submissions for an admin.
 - Forgot password: the email arrives and the link lands on `/reset-password`.
-- `docker compose exec db psql -U supabase_admin -d postgres -c "select * from cron.job"`
-  should list `auto-logout`.
-
-Once everything checks out, pause the cloud project; don't delete it yet.
+- `docker compose exec db psql -U supabase_admin -d postgres -c "select jobname from cron.job"`
+  lists `auto-logout`.
 
 ## 5. Backups
 
@@ -140,7 +153,7 @@ restic to another host or cloud bucket), so a backup survives the disk failing.
 | Logs | `docker compose logs -f auth` (or rest/storage/db/caddy) |
 | psql | `docker compose exec db psql -U supabase_admin -d postgres` |
 | Admin UI (Studio) | `docker compose --profile admin up -d`, then `ssh -L 3001:localhost:3001 server` → http://localhost:3001; `docker compose stop studio meta` when done |
-| Create a user | Studio → Authentication, or `curl -X POST $PUBLIC_URL/auth/v1/admin/users -H "apikey: $SERVICE_ROLE_KEY" -H "Authorization: Bearer $SERVICE_ROLE_KEY" -H 'Content-Type: application/json' -d '{"email":"x@y.org","password":"…","email_confirm":true}'` |
+| Create a login | `./scripts/create-user.sh` (add `--admin` for an admin). Re-run on an existing email to promote it. |
 | Upgrade images | bump tags in `docker-compose.yml` (follow upstream `supabase/docker`), `docker compose pull && docker compose up -d`. Back up first. |
 
 ## Security notes
