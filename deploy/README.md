@@ -209,12 +209,83 @@ Nightly `pg_dump -Fc` + a tarball of uploaded files, kept for 30 days in
 `$DATA_DIR/backups`. Copy them **off the machine** too (rsync, rclone, or
 restic to another host or cloud bucket), so a backup survives the disk failing.
 
+## 6. CI/CD (GitHub Actions)
+
+Two workflows in `.github/workflows/`:
+
+- **`ci.yml`** runs on every pull request and push to `main`, on
+  GitHub-hosted runners with **no secrets**. It lints the scripts, validates
+  the compose file and Caddyfile, then starts a throwaway copy of this stack
+  (fresh secrets, `bootstrap.sh --no-admin`, a random test admin) and runs the
+  Playwright tests in `tests/` against it at `http://localhost:8080`.
+- **`deploy.yml`** runs after `CI` succeeds on a push to `main` (or by hand from
+  the Actions tab). A **self-hosted runner on this server** runs
+  `scripts/deploy.sh <sha>`, which:
+  fast-forwards the checkout (refuses if tracked files were edited locally) →
+  dumps the DB to `$DATA_DIR/backups/predeploy-*.dump` (keeps 5) →
+  rebuilds the frontend → runs `migrate.sh` → `docker compose up -d --wait` →
+  checks the app and auth answer.
+
+### One-time setup
+
+**1. Lock down workflow runs from forks first.** The repo is public, and a
+pull request can change workflow files, so a fork PR could otherwise ask for the
+self-hosted runner and run code on this server. In GitHub: *Settings → Actions
+→ General → Approval for running fork pull request workflows from
+contributors* → **Require approval for all external contributors**. Never
+approve a run you haven't read the diff of, and don't add outside
+collaborators with write access.
+
+**2. Create the `production` environment.** *Settings → Environments → New
+environment* → `production`. Under *Deployment branches and tags* choose
+**Selected branches** and add `main`. Optionally add yourself as a
+**required reviewer** so each deploy waits for a click.
+
+**3. Tell the workflow where the install lives.** *Settings → Secrets and
+variables → Actions → Variables → New repository variable*:
+`OCC_DEPLOY_DIR` = the absolute path of the checkout on the server (the
+directory that contains `deploy/`, e.g. `/home/occ/OCCDatabase`).
+
+**4. Install the runner on the server**, as the account that owns the
+checkout and `deploy/.env` (it must be in the `docker` group, and must not be
+root). In GitHub: *Settings → Actions → Runners → New self-hosted runner →
+Linux x64*; copy the download commands and the token it shows, then:
+
+```bash
+mkdir -p ~/actions-runner && cd ~/actions-runner   # outside the checkout
+# ...the curl + tar lines GitHub shows...
+./config.sh --url https://github.com/Ac3ofHardts/OCCDatabase --token <TOKEN> \
+  --name occ-server --labels occ-deploy --unattended
+sudo ./svc.sh install "$USER"   # systemd service, runs as you, starts on boot
+sudo ./svc.sh start
+```
+
+The runner only makes outbound HTTPS connections to GitHub; no ports to open,
+and Cloudflare Tunnel is unaffected.
+
+**5. Require CI before merging** (recommended). *Settings → Branches → Add
+branch ruleset* (or classic protection) for `main`: require a pull request and
+the status checks **Scripts and config** and **End-to-end (Playwright)**.
+
+### Using it
+
+- Merge a PR → CI runs on `main` → Deploy runs (after your approval if you
+  set a reviewer). Watch it under the *Actions* tab.
+- Redeploy without a code change: *Actions → Deploy → Run workflow* (on `main`).
+- A deploy never rolls back: an older commit is a no-op. To undo a change,
+  revert it on `main`. To undo a bad migration, restore the matching
+  `predeploy-*.dump` (see *Backups*).
+- If a deploy fails partway, fix forward and re-run, or run
+  `./scripts/deploy.sh` by hand on the server; it is safe to repeat.
+- Docker group membership is root-equivalent on the host, so treat the runner
+  account like an admin account.
+
 ## Day-to-day
 
 | Task | Command |
 |---|---|
-| Deploy new frontend code | `git pull && docker compose up -d --build app` |
-| Apply database fixes after `git pull` | `./scripts/migrate.sh` (runs everything in `sql/migrations/`; always safe to re-run) |
+| Deploy the latest `main` by hand | `./scripts/deploy.sh` (what CI/CD runs: pull, dump, build, migrate, restart) |
+| Apply database fixes only | `./scripts/migrate.sh` (runs everything in `sql/migrations/`; always safe to re-run) |
 | Logs | `docker compose logs -f auth` (or rest/storage/db/caddy) |
 | psql | `docker compose exec db psql -h localhost -U supabase_admin -d postgres` |
 | Admin UI (Studio) | `docker compose --profile admin up -d`, then `ssh -L 3001:localhost:3001 server` → http://localhost:3001; `docker compose stop studio meta` when done |
