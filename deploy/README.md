@@ -198,6 +198,41 @@ Use the **Session pooler** connection string from the cloud dashboard's
 - `docker compose exec db psql -h localhost -U supabase_admin -d postgres -c "select jobname from cron.job"`
   lists `auto-logout`.
 
+## Adding team members
+
+Admins add people in the app (**Team Members → Add Member**). If the form
+includes an **email**, the database automatically emails them an invite. The
+link opens `/reset-password`, where they choose their own password, and then
+they log in. No server step is needed, and no one else handles their password.
+
+- An invite is sent when a member is added with an email, or when an email is
+  added to an existing member. Inactive members, and people who already have a
+  working login, are skipped.
+- Invite links expire after 24 hours. To send a new one:
+  `./scripts/resend-invite.sh someone@example.org`
+- Invites go out through the same SMTP settings as "Forgot password", so test
+  that first.
+- To create a login yourself with a password you choose (e.g. your own admin
+  account), use `./scripts/create-user.sh [--admin]` instead.
+
+### Checking invites
+
+The invite is an HTTP call from Postgres to the auth service (`pg_net`).
+To see the latest responses (200 = auth service accepted it and sent the email):
+
+```bash
+docker compose exec db psql -h localhost -U supabase_admin -d postgres -c \
+  "select id, status_code, left(content::text, 120) as response, created from net._http_response order by id desc limit 5"
+```
+
+- **No rows, or a warning about "invites not configured":** run `./scripts/migrate.sh`.
+  It stores the service key and site URL in Vault.
+- **4xx/5xx:** the response text says why, e.g. SMTP errors. Then check `docker compose logs auth`.
+- **200 but no email:** check spam, then the `SMTP_*` settings in `.env`.
+
+If you change `SERVICE_ROLE_KEY` or `PUBLIC_URL` in `.env`, re-run
+`./scripts/migrate.sh` so invites use the new values.
+
 ## 5. Backups
 
 ```bash
@@ -218,7 +253,9 @@ restic to another host or cloud bucket), so a backup survives the disk failing.
 | Logs | `docker compose logs -f auth` (or rest/storage/db/caddy) |
 | psql | `docker compose exec db psql -h localhost -U supabase_admin -d postgres` |
 | Admin UI (Studio) | `docker compose --profile admin up -d`, then `ssh -L 3001:localhost:3001 server` → http://localhost:3001; `docker compose stop studio meta` when done |
-| Create a login | `./scripts/create-user.sh` (add `--admin` for an admin). Re-run on an existing email to promote it. |
+| Add a member with a login | Add them in the app with an email; they get an invite (see *Adding team members*) |
+| Re-send an expired invite | `./scripts/resend-invite.sh someone@example.org` |
+| Create a login with a password you set | `./scripts/create-user.sh` (add `--admin` for an admin). Re-run on an existing email to promote it. |
 | Upgrade images | bump tags in `docker-compose.yml` (follow upstream `supabase/docker`), `docker compose pull && docker compose up -d`. Back up first. |
 
 ## Security notes
