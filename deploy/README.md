@@ -97,17 +97,36 @@ That sets:
 | `HTTP_PORT` | `8080` | the port cloudflared points at |
 | `HTTP_BIND` | `127.0.0.1` | only cloudflared on this machine can reach it, not the LAN |
 
-Point the tunnel's public hostname at `http://localhost:8080` (Zero Trust
-dashboard → Networks → Tunnels → Public Hostname, or in `config.yml`):
+Point the tunnel's public hostname at **`http://127.0.0.1:8080`**: type
+**HTTP**, not HTTPS. In the Zero Trust dashboard that's Networks → Tunnels →
+your tunnel → Public Hostname; with a local `config.yml`:
 
 ```yaml
 ingress:
   - hostname: occ.example.org
-    service: http://localhost:8080
+    service: http://127.0.0.1:8080
   - service: http_status:404
 ```
 
-If cloudflared runs **in Docker** rather than on the host, `localhost` is its
+Use `127.0.0.1` rather than `localhost`. Caddy is bound to IPv4 only, and
+`localhost` can resolve to `::1` first.
+
+> **Cloudflare shows 502, and the cloudflared log says
+> `tls: first record does not look like a TLS handshake`**: the tunnel's
+> service is set to `https://…:8080`. Caddy speaks plain HTTP on that port;
+> HTTPS ends at Cloudflare. Change the service type to HTTP. No restart is
+> needed for dashboard-managed tunnels; otherwise run `sudo systemctl restart cloudflared`.
+>
+> To check the stack itself, bypassing the tunnel:
+> `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/` should print `200`,
+> and `curl -s http://127.0.0.1:8080/auth/v1/health` should return GoTrue's version JSON.
+
+Use one hostname only. If both `www.` and the bare domain should work, make
+`PUBLIC_URL` the one you want and add a Cloudflare **redirect rule** from the
+other. A second tunnel hostname would break login and password-reset links,
+which are built from `PUBLIC_URL`.
+
+If cloudflared runs **in Docker** rather than on the host, `127.0.0.1` is its
 own container. Use `http://host.docker.internal:8080` (add
 `extra_hosts: ["host.docker.internal:host-gateway"]` to its container), or set
 `HTTP_BIND=0.0.0.0` and firewall port 8080.
