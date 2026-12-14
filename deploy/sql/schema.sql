@@ -73,7 +73,8 @@ create table public.team_members (
   member_notes          text,
   photo_url             text,                    -- object path in the 'Team Images' bucket
   active                boolean not null default true,
-  admin_flag            boolean not null default false
+  admin_flag            boolean not null default false,
+  updated_at            timestamptz not null default now()   -- editMember/editProfile write it; trigger keeps it accurate
 );
 create unique index team_members_email_key on public.team_members (lower(email)) where email is not null;
 

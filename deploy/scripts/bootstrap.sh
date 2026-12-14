@@ -26,6 +26,9 @@ else
   as_owner < sql/schema.sql
 fi
 
+echo "==> Migrations"
+./scripts/migrate.sh > /dev/null
+
 echo "==> Photo buckets"
 as_admin < sql/storage.sql 2>&1 | grep -v 'does not exist, skipping' || true
 

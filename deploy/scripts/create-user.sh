@@ -18,6 +18,7 @@ ADMIN=false
 read -rp  "First name: " FIRST
 read -rp  "Last name:  " LAST
 read -rp  "Email:      " EMAIL
+EMAIL=$(printf %s "$EMAIL" | tr "[:upper:]" "[:lower:]" | xargs)   # auth stores emails lowercase; the app matches exactly
 while :; do
   read -rsp "Password (min 8 chars): " PW; echo
   read -rsp "Repeat password:        " PW2; echo
