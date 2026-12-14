@@ -1,5 +1,10 @@
 services:
   app:
-    build: .
+    build:
+      context: .
+      args:
+        # Read from ./.env (the same file `npm start` uses)
+        REACT_APP_SUPABASE_URL: ${REACT_APP_SUPABASE_URL}
+        REACT_APP_SUPABASE_ANON_KEY: ${REACT_APP_SUPABASE_ANON_KEY}
     ports:
       - "3000:8080"

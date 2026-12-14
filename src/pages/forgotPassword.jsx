@@ -12,7 +12,7 @@ export default function ForgotPassword() {
     setStatus("");
 
     const { error } = await databaseAPI.resetPasswordForEmail(email, {
-      redirectTo: "https://westalabama-occ.onrender.com/reset-password",
+      redirectTo: `${window.location.origin}/reset-password`,
     });
 
     if (error) {

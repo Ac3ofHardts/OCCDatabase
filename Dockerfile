@@ -12,6 +12,16 @@ RUN npm install
 # Copy the rest of the source code
 COPY . .
 
+# CRA inlines REACT_APP_* at build time, so they are passed as build args
+# rather than read from a .env file (which .dockerignore keeps out of the image).
+# An empty REACT_APP_SUPABASE_URL means "same origin as the page" (deploy/ stack).
+ARG REACT_APP_SUPABASE_URL=""
+ARG REACT_APP_SUPABASE_ANON_KEY
+ARG REACT_APP_DATA_PROVIDER=supabase
+ENV REACT_APP_SUPABASE_URL=$REACT_APP_SUPABASE_URL \
+    REACT_APP_SUPABASE_ANON_KEY=$REACT_APP_SUPABASE_ANON_KEY \
+    REACT_APP_DATA_PROVIDER=$REACT_APP_DATA_PROVIDER
+
 # Build the React app
 RUN npm run build
 
