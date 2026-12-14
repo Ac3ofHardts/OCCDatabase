@@ -214,6 +214,7 @@ restic to another host or cloud bucket), so a backup survives the disk failing.
 | Task | Command |
 |---|---|
 | Deploy new frontend code | `git pull && docker compose up -d --build app` |
+| Apply database fixes after `git pull` | `./scripts/migrate.sh` (runs everything in `sql/migrations/`; always safe to re-run) |
 | Logs | `docker compose logs -f auth` (or rest/storage/db/caddy) |
 | psql | `docker compose exec db psql -h localhost -U supabase_admin -d postgres` |
 | Admin UI (Studio) | `docker compose --profile admin up -d`, then `ssh -L 3001:localhost:3001 server` → http://localhost:3001; `docker compose stop studio meta` when done |
