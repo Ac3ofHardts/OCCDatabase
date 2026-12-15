@@ -209,12 +209,81 @@ Nightly `pg_dump -Fc` + a tarball of uploaded files, kept for 30 days in
 `$DATA_DIR/backups`. Copy them **off the machine** too (rsync, rclone, or
 restic to another host or cloud bucket), so a backup survives the disk failing.
 
+## 6. CI/CD
+
+**CI** (`.github/workflows/ci.yml`) runs on every pull request and push to
+`main`, on GitHub-hosted runners with **no secrets** and a read-only token. It
+lints the scripts, validates the compose file and Caddyfile, then starts a
+throwaway copy of this stack (fresh secrets, `bootstrap.sh --no-admin`, a
+random test admin) and runs the Playwright tests in `tests/` against it.
+
+**CD is pull-based:** nothing on GitHub can run anything on this server. A
+systemd timer here runs `/usr/local/sbin/occ-autodeploy` every 5 minutes, which:
+
+1. asks GitHub's public API (no token) for the newest commit **pushed to
+   `main`** whose **CI run passed**;
+2. if the server isn't on it yet, runs `scripts/deploy.sh <sha>`:
+   fast-forward the checkout (refuses local edits and commits not on
+   `origin/main`; never rolls back) → `pg_dump` to
+   `$DATA_DIR/backups/predeploy-*.dump` (keeps 5) → build the frontend
+   (`npm ci`, exact lockfile) → `migrate.sh` → `docker compose up -d --wait`
+   → check the app and auth answer;
+3. if that deploy fails, remembers the commit and doesn't retry it; the next
+   passing commit on `main` is tried normally.
+
+The poller and its config (`/etc/occ-autodeploy.conf`: which repo, which
+checkout) are root-owned copies outside the checkout, so a commit can't change
+what gets trusted. It runs as the account that owns `deploy/.env`, with
+systemd hardening (`NoNewPrivileges`, read-only `/usr` and `/etc`).
+
+### One-time setup
+
+**1. Install the timer** on the server, from `deploy/` in the live checkout:
+
+```bash
+sudo ./scripts/install-autodeploy.sh        # or: ... 15min
+```
+
+It checks that `deploy/.env` belongs to a non-root account in the `docker`
+group and that `git`, `curl` and `python3` are installed. Re-run it whenever a
+change to `deploy/autodeploy/` is merged; that file is never picked up
+automatically, by design.
+
+**2. Protect `main`** with a ruleset (*Settings → Rules → Rulesets → New
+branch ruleset*, target the default branch): require a pull request, require
+the status checks **Scripts and config** and **End-to-end (Playwright)**, and
+block force pushes and deletions. Since a green push to `main` deploys, this
+is what makes "CI passed" mean "went through a PR and the tests".
+
+**3. Secure the GitHub account.** Whoever can push to `main` decides what runs
+here. Use a passkey or security key for 2FA, and keep personal access tokens
+few and narrowly scoped.
+
+**4. Keep fork PRs on approval** (*Settings → Actions → General →* "Require
+approval for all external contributors"). CI holds no secrets, so this is now
+about not burning Actions minutes on spam, not about the server.
+
+### Using it
+
+| Task | How |
+|---|---|
+| Ship a change | Merge the PR. CI runs on `main`; within ~5 min of it passing, the server deploys. |
+| Watch deploys | `journalctl -u occ-autodeploy -f` |
+| Deploy now instead of waiting | `sudo systemctl start occ-autodeploy` |
+| A deploy failed | Read `journalctl -u occ-autodeploy`. Fix forward on `main` (the next green commit deploys), or fix on the server, run `./scripts/deploy.sh`, then `sudo rm /var/lib/occ-autodeploy/failed-sha` (the next check re-runs it, which is safe, and records it) |
+| Pause deploys | `sudo systemctl stop occ-autodeploy.timer` (`start` to resume) |
+| Undo a change | Revert it on `main`. To undo a migration's data change, restore the matching `predeploy-*.dump` (see *Backups*) |
+| Update the poller after changing `deploy/autodeploy/` | `sudo ./scripts/install-autodeploy.sh` |
+
+Action versions in the workflows are pinned to commit SHAs; Dependabot
+(`.github/dependabot.yml`) opens a weekly PR when they need bumping.
+
 ## Day-to-day
 
 | Task | Command |
 |---|---|
-| Deploy new frontend code | `git pull && docker compose up -d --build app` |
-| Apply database fixes after `git pull` | `./scripts/migrate.sh` (runs everything in `sql/migrations/`; always safe to re-run) |
+| Deploy the latest `main` by hand | `./scripts/deploy.sh` (what CI/CD runs: pull, dump, build, migrate, restart) |
+| Apply database fixes only | `./scripts/migrate.sh` (runs everything in `sql/migrations/`; always safe to re-run) |
 | Logs | `docker compose logs -f auth` (or rest/storage/db/caddy) |
 | psql | `docker compose exec db psql -h localhost -U supabase_admin -d postgres` |
 | Admin UI (Studio) | `docker compose --profile admin up -d`, then `ssh -L 3001:localhost:3001 server` → http://localhost:3001; `docker compose stop studio meta` when done |

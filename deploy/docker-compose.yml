@@ -76,9 +76,9 @@ services:
       - db-config:/etc/postgresql-custom
       # Dumps for migrate-from-cloud.sh and backup.sh
       - ${DATA_DIR:-./volumes}/dumps:/dumps
-    # Only reachable from the host itself (for psql / backups / SSH tunnels).
-    ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    # No published port: nothing outside the compose network can reach the
+    # database, not even other processes on this host. Use
+    # `docker compose exec db psql ...` (the scripts all do).
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "postgres", "-h", "localhost"]
       interval: 5s

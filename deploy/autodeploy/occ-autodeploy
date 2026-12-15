@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# occ-autodeploy: pull-based deploys for the OCC Database server.
+#
+# Installed root-owned at /usr/local/sbin/occ-autodeploy by
+# deploy/scripts/install-autodeploy.sh and run every few minutes by
+# occ-autodeploy.timer, as the account that owns the checkout.
+#
+# Asks GitHub's public API (no token) for the newest commit pushed to main
+# that passed the CI workflow, and if the server isn't on it yet, runs
+# deploy/scripts/deploy.sh <sha>. Nothing on GitHub can start a job here; the
+# only thing trusted is "this commit is on main and CI passed".
+#
+# Which repo and checkout to trust come from root-owned /etc/occ-autodeploy.conf,
+# not from the repository, so a commit can't change them.
+set -euo pipefail
+
+CONF=/etc/occ-autodeploy.conf
+[[ -r "$CONF" ]] || { echo "missing $CONF" >&2; exit 1; }
+# shellcheck source=/dev/null
+source "$CONF"   # DEPLOY_DIR, REPO, CI_WORKFLOW
+: "${DEPLOY_DIR:?} ${REPO:?}"
+CI_WORKFLOW=${CI_WORKFLOW:-ci.yml}
+STATE_DIR=${STATE_DIRECTORY:-/var/lib/occ-autodeploy}
+FAILED_FILE="$STATE_DIR/failed-sha"
+DEPLOYED_FILE="$STATE_DIR/deployed-sha"   # last *successful* deploy; the checkout can be ahead of it after a failure
+
+api="https://api.github.com/repos/$REPO/actions/workflows/$CI_WORKFLOW/runs?branch=main&event=push&status=success&per_page=1"
+json=$(curl -fsS --max-time 30 -H "Accept: application/vnd.github+json" \
+            -H "User-Agent: occ-autodeploy" "$api") \
+  || { echo "GitHub API unreachable; will retry next run" >&2; exit 0; }
+
+# Only accept a run of this repo's own CI workflow on a push to main
+sha=$(printf '%s' "$json" | python3 -c '
+import json, sys
+repo, wf = sys.argv[1], ".github/workflows/" + sys.argv[2]
+runs = json.load(sys.stdin).get("workflow_runs", [])
+r = runs[0] if runs else None
+if r and r["head_branch"] == "main" and r["event"] == "push" and r["conclusion"] == "success" \
+   and r["head_repository"]["full_name"].lower() == repo.lower() and r["path"] == wf:
+    print(r["head_sha"])
+' "$REPO" "$CI_WORKFLOW")
+
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "no passing CI run on main yet"; exit 0; }
+
+cd "$DEPLOY_DIR"
+current=$(cat "$DEPLOYED_FILE" 2>/dev/null || git rev-parse HEAD)
+if [[ "$sha" == "$current" ]] || { git cat-file -e "$sha^{commit}" 2>/dev/null && git merge-base --is-ancestor "$sha" "$current"; }; then
+  exit 0   # already deployed (or older than what's deployed)
+fi
+if [[ -f "$FAILED_FILE" && "$(cat "$FAILED_FILE")" == "$sha" ]]; then
+  echo "skipping ${sha:0:7}: its deploy failed earlier. Fix forward on main, or run"
+  echo "deploy/scripts/deploy.sh by hand and then: sudo rm $FAILED_FILE"
+  exit 0
+fi
+
+echo "Deploying ${sha:0:7} (was ${current:0:7})"
+if "$DEPLOY_DIR/deploy/scripts/deploy.sh" "$sha"; then
+  echo "$sha" > "$DEPLOYED_FILE"
+  rm -f "$FAILED_FILE"
+else
+  echo "$sha" > "$FAILED_FILE"
+  echo "Deploy of ${sha:0:7} failed; not retrying this commit automatically." >&2
+  exit 1
+fi
