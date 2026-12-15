@@ -1,0 +1,12 @@
+# Keeps the SHA-pinned actions in .github/workflows current: Dependabot opens a
+# PR that bumps the pinned commit (and the "# vX.Y.Z" comment) when a new
+# release comes out, so pins never silently go stale.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

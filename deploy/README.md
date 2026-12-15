@@ -209,76 +209,74 @@ Nightly `pg_dump -Fc` + a tarball of uploaded files, kept for 30 days in
 `$DATA_DIR/backups`. Copy them **off the machine** too (rsync, rclone, or
 restic to another host or cloud bucket), so a backup survives the disk failing.
 
-## 6. CI/CD (GitHub Actions)
+## 6. CI/CD
 
-Two workflows in `.github/workflows/`:
+**CI** (`.github/workflows/ci.yml`) runs on every pull request and push to
+`main`, on GitHub-hosted runners with **no secrets** and a read-only token. It
+lints the scripts, validates the compose file and Caddyfile, then starts a
+throwaway copy of this stack (fresh secrets, `bootstrap.sh --no-admin`, a
+random test admin) and runs the Playwright tests in `tests/` against it.
 
-- **`ci.yml`** runs on every pull request and push to `main`, on
-  GitHub-hosted runners with **no secrets**. It lints the scripts, validates
-  the compose file and Caddyfile, then starts a throwaway copy of this stack
-  (fresh secrets, `bootstrap.sh --no-admin`, a random test admin) and runs the
-  Playwright tests in `tests/` against it at `http://localhost:8080`.
-- **`deploy.yml`** runs after `CI` succeeds on a push to `main` (or by hand from
-  the Actions tab). A **self-hosted runner on this server** runs
-  `scripts/deploy.sh <sha>`, which:
-  fast-forwards the checkout (refuses if tracked files were edited locally) →
-  dumps the DB to `$DATA_DIR/backups/predeploy-*.dump` (keeps 5) →
-  rebuilds the frontend → runs `migrate.sh` → `docker compose up -d --wait` →
-  checks the app and auth answer.
+**CD is pull-based:** nothing on GitHub can run anything on this server. A
+systemd timer here runs `/usr/local/sbin/occ-autodeploy` every 5 minutes, which:
+
+1. asks GitHub's public API (no token) for the newest commit **pushed to
+   `main`** whose **CI run passed**;
+2. if the server isn't on it yet, runs `scripts/deploy.sh <sha>`:
+   fast-forward the checkout (refuses local edits and commits not on
+   `origin/main`; never rolls back) → `pg_dump` to
+   `$DATA_DIR/backups/predeploy-*.dump` (keeps 5) → build the frontend
+   (`npm ci`, exact lockfile) → `migrate.sh` → `docker compose up -d --wait`
+   → check the app and auth answer;
+3. if that deploy fails, remembers the commit and doesn't retry it; the next
+   passing commit on `main` is tried normally.
+
+The poller and its config (`/etc/occ-autodeploy.conf`: which repo, which
+checkout) are root-owned copies outside the checkout, so a commit can't change
+what gets trusted. It runs as the account that owns `deploy/.env`, with
+systemd hardening (`NoNewPrivileges`, read-only `/usr` and `/etc`).
 
 ### One-time setup
 
-**1. Lock down workflow runs from forks first.** The repo is public, and a
-pull request can change workflow files, so a fork PR could otherwise ask for the
-self-hosted runner and run code on this server. In GitHub: *Settings → Actions
-→ General → Approval for running fork pull request workflows from
-contributors* → **Require approval for all external contributors**. Never
-approve a run you haven't read the diff of, and don't add outside
-collaborators with write access.
-
-**2. Create the `production` environment.** *Settings → Environments → New
-environment* → `production`. Under *Deployment branches and tags* choose
-**Selected branches** and add `main`. Optionally add yourself as a
-**required reviewer** so each deploy waits for a click.
-
-**3. Tell the workflow where the install lives.** *Settings → Secrets and
-variables → Actions → Variables → New repository variable*:
-`OCC_DEPLOY_DIR` = the absolute path of the checkout on the server (the
-directory that contains `deploy/`, e.g. `/home/occ/OCCDatabase`).
-
-**4. Install the runner on the server**, as the account that owns the
-checkout and `deploy/.env` (it must be in the `docker` group, and must not be
-root). In GitHub: *Settings → Actions → Runners → New self-hosted runner →
-Linux x64*; copy the download commands and the token it shows, then:
+**1. Install the timer** on the server, from `deploy/` in the live checkout:
 
 ```bash
-mkdir -p ~/actions-runner && cd ~/actions-runner   # outside the checkout
-# ...the curl + tar lines GitHub shows...
-./config.sh --url https://github.com/Ac3ofHardts/OCCDatabase --token <TOKEN> \
-  --name occ-server --labels occ-deploy --unattended
-sudo ./svc.sh install "$USER"   # systemd service, runs as you, starts on boot
-sudo ./svc.sh start
+sudo ./scripts/install-autodeploy.sh        # or: ... 15min
 ```
 
-The runner only makes outbound HTTPS connections to GitHub; no ports to open,
-and Cloudflare Tunnel is unaffected.
+It checks that `deploy/.env` belongs to a non-root account in the `docker`
+group and that `git`, `curl` and `python3` are installed. Re-run it whenever a
+change to `deploy/autodeploy/` is merged; that file is never picked up
+automatically, by design.
 
-**5. Require CI before merging** (recommended). *Settings → Branches → Add
-branch ruleset* (or classic protection) for `main`: require a pull request and
-the status checks **Scripts and config** and **End-to-end (Playwright)**.
+**2. Protect `main`** with a ruleset (*Settings → Rules → Rulesets → New
+branch ruleset*, target the default branch): require a pull request, require
+the status checks **Scripts and config** and **End-to-end (Playwright)**, and
+block force pushes and deletions. Since a green push to `main` deploys, this
+is what makes "CI passed" mean "went through a PR and the tests".
+
+**3. Secure the GitHub account.** Whoever can push to `main` decides what runs
+here. Use a passkey or security key for 2FA, and keep personal access tokens
+few and narrowly scoped.
+
+**4. Keep fork PRs on approval** (*Settings → Actions → General →* "Require
+approval for all external contributors"). CI holds no secrets, so this is now
+about not burning Actions minutes on spam, not about the server.
 
 ### Using it
 
-- Merge a PR → CI runs on `main` → Deploy runs (after your approval if you
-  set a reviewer). Watch it under the *Actions* tab.
-- Redeploy without a code change: *Actions → Deploy → Run workflow* (on `main`).
-- A deploy never rolls back: an older commit is a no-op. To undo a change,
-  revert it on `main`. To undo a bad migration, restore the matching
-  `predeploy-*.dump` (see *Backups*).
-- If a deploy fails partway, fix forward and re-run, or run
-  `./scripts/deploy.sh` by hand on the server; it is safe to repeat.
-- Docker group membership is root-equivalent on the host, so treat the runner
-  account like an admin account.
+| Task | How |
+|---|---|
+| Ship a change | Merge the PR. CI runs on `main`; within ~5 min of it passing, the server deploys. |
+| Watch deploys | `journalctl -u occ-autodeploy -f` |
+| Deploy now instead of waiting | `sudo systemctl start occ-autodeploy` |
+| A deploy failed | Read `journalctl -u occ-autodeploy`. Fix forward on `main` (the next green commit deploys), or fix on the server, run `./scripts/deploy.sh`, then `sudo rm /var/lib/occ-autodeploy/failed-sha` (the next check re-runs it, which is safe, and records it) |
+| Pause deploys | `sudo systemctl stop occ-autodeploy.timer` (`start` to resume) |
+| Undo a change | Revert it on `main`. To undo a migration's data change, restore the matching `predeploy-*.dump` (see *Backups*) |
+| Update the poller after changing `deploy/autodeploy/` | `sudo ./scripts/install-autodeploy.sh` |
+
+Action versions in the workflows are pinned to commit SHAs; Dependabot
+(`.github/dependabot.yml`) opens a weekly PR when they need bumping.
 
 ## Day-to-day
 

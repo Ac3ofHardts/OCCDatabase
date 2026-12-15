@@ -6,8 +6,8 @@
 #   ./scripts/deploy.sh              # latest origin/main
 #   ./scripts/deploy.sh <commit-sha> # a specific commit that is on main
 #
-# The GitHub Actions self-hosted runner calls this on every green push to main
-# (.github/workflows/deploy.yml); you can also run it by hand from deploy/.
+# /usr/local/sbin/occ-autodeploy (installed by install-autodeploy.sh) calls
+# this when a new commit on main passes CI; you can also run it by hand from deploy/.
 # Refuses to run if tracked files in the checkout have local edits.
 set -euo pipefail
 
